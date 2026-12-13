@@ -88,7 +88,7 @@ def main():
 	if len(imgList) == 0: return
 	rganet = GANet_dense_ga_accurate_small_link(k=15)
 	if CONFIG["HAS_AMP"]: add_fp16_bn_wrapper(rganet)
-	checkpoint = torch.load(ckptPath)
+	checkpoint = torch.load(ckptPath, map_location=device)
 	rganet.load_state_dict(checkpoint['model_state_dict'])
 	print(f"\nCheckpoint loaded:\n{ckptPath.absolute()}")
 	rganet.eval()
@@ -96,14 +96,14 @@ def main():
 	with torch.no_grad():
 		print(f"\nSaving predictions to:\n{args.dir.absolute()}\n")
 		for idx, imgPath in enumerate(imgList):
-			if imgPath.stem[-7:] == "predict": continue
+			if imgPath.stem.endswith("_predict"): continue
 			name = imgPath.stem + "_predict" + CONFIG["FORMAT"]
 			img, size = read_image(imgPath)
 			pred = rganet(img.unsqueeze(0).to(device))
 			pred = torch.argmax(torch.softmax(pred, dim=1), dim=1)
 			pred = transforms.Resize(size, transforms.InterpolationMode.NEAREST)(pred).squeeze(0)
 			pred = pred.detach().div(2.0)
-			save_image(pred.cpu(), args.dir.joinpath(name))
+			save_image(pred.cpu(), imgPath.with_name(name))
 			print(f"Image {imgPath.name} saved, {len(imgList) - idx - 1} remaining .......")
 		print(f"\nPredictions have been saved to:\n{args.dir.absolute()}")
 
