@@ -30,3 +30,32 @@ class DemoTest(unittest.TestCase):
             for directory in ("a", "b"):
                 with Image.open(root / directory / "predict_predict.jpg") as image:
                     self.assertEqual(image.size, (41, 29))
+
+    def test_plain_checkpoint(self):
+        model = demo.GANet_dense_ga_accurate_small_link(k=15)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            weights = root / "plain.pt"
+            torch.save({"model_state_dict": model.state_dict()}, weights)
+            Image.new("RGB", (47, 35), "green").save(root / "heldout.jpg")
+            with patch("sys.argv", ["demo.py", "-d", folder, "-c", str(weights)]), \
+                    patch("torch.cuda.is_available", return_value=False):
+                demo.main()
+            with Image.open(root / "heldout_predict.jpg") as output:
+                self.assertEqual(output.size, (47, 35))
+
+    def test_missing_weight_rejected(self):
+        model = demo.GANet_dense_ga_accurate_small_link(k=15)
+        demo.add_fp16_bn_wrapper(model)
+        state = model.state_dict()
+        del state[next(iter(model.named_parameters()))[0]]
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            weights = root / "incomplete.pt"
+            torch.save({"model_state_dict": state}, weights)
+            Image.new("RGB", (47, 35)).save(root / "heldout.jpg")
+            with patch("sys.argv", ["demo.py", "-d", folder, "-c", str(weights)]), \
+                    patch("torch.cuda.is_available", return_value=False), \
+                    self.assertRaisesRegex(RuntimeError, "Missing key"):
+                demo.main()
+            self.assertFalse((root / "heldout_predict.jpg").exists())

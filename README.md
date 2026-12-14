@@ -28,11 +28,24 @@ torchvision 0.29.2, Pillow and NumPy. It generates local images, masks and
 checkpoints. No pretrained model or external dataset is needed for the tests.
 
 ## Demo
-* Create the folder `checkpoint` in the root directory, [download](https://drive.google.com/file/d/1RhP3PK2sjW0Xsh0tOGGya_wz8EcOfOtV/view?usp=sharing) our pretrained checkpoint (53.1MB) to the folder, then run the demo:    
->```
-> python demo.py
->```
->Suction area predictions should be saved in the folder `sample`, or specify the `path/to/checkpoint` and `path/to/samples` using `-c` and `-d` args respectively.
+
+Run the demo on JPEG images using a trusted local RGANet-NB checkpoint.
+
+```sh
+python demo.py -c checkpoint/example.pt -d samples
+```
+
+Replace the example filename with your own training output. Without `-c`,
+the demo selects the latest `.pt` in `checkpoint/`. The default demo reads
+both plain and AMP-wrapped BatchNorm layouts. Model keys and tensor shapes
+are still checked strictly. This does not change the settings required for
+resuming training. Predictions are saved beside the inputs as
+`*_predict.jpg`.
+
+The original [53.1 MB checkpoint](https://drive.google.com/file/d/1RhP3PK2sjW0Xsh0tOGGya_wz8EcOfOtV/view?usp=sharing)
+returned HTTP 404 on 2026-12-14. Use a local checkpoint or run the synthetic
+CPU tests without downloading weights.
+
 ## Training
 * Prepare dataset and train from scratch  
 >Please consult `utils/configuration.py` if you want to customize training setup, then download [suction-based-grasping-dataset.zip](https://vision.princeton.edu/projects/2017/arc/) (1.6GB), create the folder `dataset` in the root directory. There are two ways to train RGANet-NB:

@@ -87,9 +87,13 @@ def main():
 	imgList = get_img_list(args)
 	if len(imgList) == 0: return
 	rganet = GANet_dense_ga_accurate_small_link(k=15)
-	if CONFIG["HAS_AMP"]: add_fp16_bn_wrapper(rganet)
 	checkpoint = torch.load(ckptPath, map_location=device)
-	rganet.load_state_dict(checkpoint['model_state_dict'])
+	weights = checkpoint['model_state_dict']
+	# Non-AMP training saves plain BatchNorm keys. Keep strict validation
+	# for both layouts, including the original wrapped AMP checkpoints.
+	if CONFIG["HAS_AMP"] and weights.keys() != rganet.state_dict().keys():
+		add_fp16_bn_wrapper(rganet)
+	rganet.load_state_dict(weights, strict=True)
 	print(f"\nCheckpoint loaded:\n{ckptPath.absolute()}")
 	rganet.eval()
 	rganet.to(device)
