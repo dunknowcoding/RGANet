@@ -16,7 +16,6 @@ import torch.nn as nn
 import torch.utils.data as dataset
 
 from pathlib import Path
-from matplotlib import pyplot as plt
 
 from utils.configuration import parser, CONFIG
 from utils.dataLoader import SuctionGrasping
@@ -40,6 +39,28 @@ if CONFIG["HAS_AMP"]:
 		from torch.cuda.amp import autocast as autocast
 
 
+def split_path(image_dir, mode):
+	"""Use one split directory for both phases and reject shared image IDs."""
+	root = image_dir.parent
+	names = ("train-split.txt", "test-split.txt")
+	if root.name == "data" and not any((root / name).exists() for name in names):
+		if any((root.parent / name).is_file() for name in names):
+			root = root.parent
+	selected = root / f"{mode}-split.txt"
+	if not selected.is_file():
+		raise FileNotFoundError(f"Missing {mode} split: {selected.resolve()}")
+	train, test = (root / name for name in names)
+	if train.is_file() and test.is_file():
+		def ids(path):
+			return {(image_dir / name).resolve() for name in
+				SuctionGrasping.read_image_id(path, CONFIG["POSTFIX"])}
+
+		overlap = ids(train) & ids(test)
+		if overlap:
+			raise ValueError(f"Train/test split overlap: {min(overlap)}")
+	return selected
+
+
 def test(args, device):
 	if CONFIG["DENORM"]: CONFIG["HAS_NORM"] = False
 	# checkpoint filepath check
@@ -61,10 +82,7 @@ def test(args, device):
 		else:
 			ckptPath = fileList[0]
 	if CONFIG["DATASET"] == "suction":
-		testSplitPath = args.image.parent.joinpath("test-split.txt")
-		if not testSplitPath.is_file():
-			raise IOError(f"Test-split file does not exist, please download the dataset first:\n"
-				      f"{trainSplitPath}")
+		testSplitPath = split_path(args.image, "test")
 		testData = SuctionGrasping(args.image, args.label, testSplitPath,
 					   mode="test", applyTrans=False, sameTrans=False)
 	else:
@@ -83,7 +101,7 @@ def test(args, device):
 	else:
 		raise NameError(f"Unspported dataset '{CONFIG['DATASET']}' in this version")
 
-	checkpoint = torch.load(ckptPath)
+	checkpoint = torch.load(ckptPath, map_location=device)
 	if CONFIG["HAS_AMP"]: add_fp16_bn_wrapper(ganet)
 	ganet.load_state_dict(checkpoint['model_state_dict'])
 	print(f"\nCheckpoint loaded for testing RGANet:\n{ckptPath.absolute()}")
@@ -103,10 +121,10 @@ def test(args, device):
 				print(f"\nFold {i + 1} of {CONFIG['TEST_MUL']}:\n")
 				for idx, data in enumerate(testSet):
 					img = data[0].to(device)
-					torch.cuda.synchronize()
+					if device.type == "cuda": torch.cuda.synchronize()
 					startTime = time.time()
 					_ = ganet(img)
-					torch.cuda.synchronize()
+					if device.type == "cuda": torch.cuda.synchronize()
 					endTime = time.time()
 					batchTime = (endTime - startTime) * 1e3
 					totalTime += batchTime
@@ -164,7 +182,7 @@ def train(args, device, version):
 		if not args.checkpoint.is_file():
 			raise IOError(f"Designated checkpoint file does not exist:\n"
 				      f"{args.checkpoint.resolve()}")
-		ckptPath = args.checkpoint.resolve
+		ckptPath = args.checkpoint.resolve()
 	# Create checkpoint directory
 	ckptDir = Path.cwd().joinpath("checkpoint")
 	ckptDir.mkdir(exist_ok=True, parents=True)
@@ -180,10 +198,7 @@ def train(args, device, version):
 	# load suction dataset
 	if CONFIG["DATASET"] == "suction":
 		print(f"\nLoading {CONFIG['DATASET']} dataset for training, please wait .......")
-		trainSplitPath = args.image.parent.joinpath("train-split.txt")
-		if not trainSplitPath.is_file():
-			raise IOError(f"Train-split file does not exist, please download the dataset first:\n"
-				      f"{trainSplitPath}")
+		trainSplitPath = split_path(args.image, "train")
 
 		if CONFIG["AUGMENT"]:
 			trainData = SuctionGrasping(args.image, args.label, trainSplitPath,
@@ -249,24 +264,19 @@ def train(args, device, version):
 							     opt_level="O" + str(CONFIG["AMP_LV"]))
 			amp.register_float_function(torch, "sigmoid")
 		else:
-			scaler = torch.cuda.amp.GradScaler(enabled= True)
+			scaler = torch.cuda.amp.GradScaler(enabled=device.type == "cuda")
 	# set multi-step learining rate
 	if CONFIG["LR_STEP"] is not None:
 		scheduler = torch.optim.lr_scheduler.MultiStepLR(optimizer_GA,
 						milestones = CONFIG["LR_STEP"], gamma = CONFIG["LR_MUL"])
 	# load checkpoint if restore is true
 	if args.restore:
-		if CONFIG["HAS_AMP"]:
-			try:
-				checkpoint = torch.load(ckptPath)
-			except:
-				print("Checkpoint does not match AMP level or current pytorch version")
-			else:
-				print(f"\nCheckpoint successfully loaded:\n{ckptPath}\n")
-
+		checkpoint = torch.load(ckptPath, map_location=device)
+		print(f"\nCheckpoint successfully loaded:\n{ckptPath}\n")
+		if CONFIG["HAS_AMP"] and device.type == "cuda":
 			if version < 1.6:
 				amp.load_state_dict(checkpoint['amp'])
-			else:
+			elif checkpoint.get("scaler"):
 				scaler.load_state_dict(checkpoint["scaler"])
 		# load scheduler
 		if CONFIG["LR_STEP"] is not None:
@@ -285,7 +295,7 @@ def train(args, device, version):
 	for epoch in range(lastEpoch, CONFIG["EPOCHS"]):
 		runLoss = 0.0
 		for idx, data in enumerate(trainSet):
-			torch.cuda.synchronize()
+			if device.type == "cuda": torch.cuda.synchronize()
 			start_time = time.time()
 			img, label, _ = data
 			if CONFIG["LOSS"] in ["ce", "focal"]:
@@ -307,7 +317,7 @@ def train(args, device, version):
 
 					optimizer_GA.step()
 				else:
-					with autocast():
+					with autocast(enabled=device.type == "cuda"):
 						output = ganet(img)
 						loss = lossFuncLabel(output, label)
 
@@ -321,7 +331,7 @@ def train(args, device, version):
 				optimizer_GA.step()
 
 			runLoss += loss.detach().item()
-			torch.cuda.synchronize()
+			if device.type == "cuda": torch.cuda.synchronize()
 			runtime = (time.time() - start_time) * 1e3
 			# print info
 			if idx % CONFIG["SHOW_LOSS"] == CONFIG["SHOW_LOSS"] - 1:
@@ -395,11 +405,7 @@ def validate(args, device):
 		args.dir = args.dir.with_name("results" + "_acrt_" + CONFIG["DATASET"])
 	# prepare dataset
 	if CONFIG["DATASET"] == "suction":
-		testSplitPath = args.image.parent.joinpath("test-split.txt")
-		if not testSplitPath.is_file():
-			raise IOError(
-				f"Test-split file does not exist, please download the dataset first:\n"
-				f"{trainSplitPath}")
+		testSplitPath = split_path(args.image, "test")
 
 		valData = SuctionGrasping(args.image, args.label, testSplitPath,
 					  mode="test", applyTrans=False, sameTrans=False)
@@ -443,7 +449,7 @@ def validate(args, device):
 		evalSave = {"iou": [], "acc": [], "prec": [], "rec": [], "dice": []}
 		# load all checkpoints
 		for ckptIdx, ckptPath in enumerate(fileList):
-			checkpoint = torch.load(ckptPath)
+			checkpoint = torch.load(ckptPath, map_location=device)
 			ganet.load_state_dict(checkpoint['model_state_dict'])
 			print(f"{ckptIdx + 1:4d}/{totalNum} checkpoint loaded ", end="")
 			with torch.no_grad():

@@ -42,7 +42,10 @@ class Metrics:
 		else:
 			assert label.ndim == 2, "label must be 2-dimensional"
 
-		self.H, self.W = CONFIG["SIZE"]
+		if label.shape != gt.shape:
+			raise ValueError("Prediction and annotation dimensions differ")
+		# Saved masks may use a different grid than the training configuration.
+		self.H, self.W = gt.shape
 		label_area, gt_area = np.where(label == cls), np.where(gt == CONFIG["LAB_CLS"])
 		self.label_area = set(zip(label_area[0], label_area[1]))
 		self.gt_area = set(zip(gt_area[0], gt_area[1]))
@@ -126,12 +129,12 @@ class Metrics:
 		if interval[0] < 1:
 			dH = 1.0
 		elif interval[0] > self.H:
-			dH = H
+			dH = self.H
 
 		if interval[1] < 1:
 			dW = 1.0
 		elif interval[1] > self.W:
-			dW = W
+			dW = self.W
 
 		nRow, nCol = np.ceil(self.H / dH), np.ceil(self.W / dW)
 		coords = np.mgrid[0: nRow, 0: nCol]
