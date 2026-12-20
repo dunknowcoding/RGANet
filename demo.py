@@ -19,7 +19,7 @@ from torchvision import transforms
 from torchvision.utils import save_image
 from pathlib import Path
 from PIL import Image
-from utils.network import GANet_dense_ga_accurate_small_link, add_fp16_bn_wrapper
+from utils.network import GANet_dense_ga_accurate_small_link, add_fp16_bn_wrapper, load_evaluation_weights
 
 
 parser = argparse.ArgumentParser("RGANet demo for suction dataset")
@@ -88,12 +88,7 @@ def main():
 	if len(imgList) == 0: return
 	rganet = GANet_dense_ga_accurate_small_link(k=15)
 	checkpoint = torch.load(ckptPath, map_location=device)
-	weights = checkpoint['model_state_dict']
-	# Non-AMP training saves plain BatchNorm keys. Keep strict validation
-	# for both layouts, including the original wrapped AMP checkpoints.
-	if CONFIG["HAS_AMP"] and weights.keys() != rganet.state_dict().keys():
-		add_fp16_bn_wrapper(rganet)
-	rganet.load_state_dict(weights, strict=True)
+	load_evaluation_weights(rganet, checkpoint['model_state_dict'], CONFIG["HAS_AMP"])
 	print(f"\nCheckpoint loaded:\n{ckptPath.absolute()}")
 	rganet.eval()
 	rganet.to(device)

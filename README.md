@@ -69,24 +69,40 @@ paths must be disjoint. Keep both lists available for this check.
 > python RGANet.py -train -r -c path/to/checkpoint
 >``` 
 
+Training saves at epoch 1 and then every `SAVE_MODEL` epochs from there.
+It also saves the last epoch once, even when it falls between scheduled
+saves. For example, `SAVE_MODEL=3` and `EPOCHS=5` produce epochs 1, 4 and 5.
+Resuming at or past the target leaves the checkpoints unchanged.
+
 Keep the same `SIZE` and `HAS_AMP` settings when resuming. Increase `EPOCHS`
 past the saved epoch and use a trusted local `.pt` file. On CPU, the default
 configuration keeps the batch normalization wrapper for checkpoint keys
 and performs computation in full precision.
 
-## Test
->The checkpoint is required before any test, and we only present the RGANet-NB architecture. Please consult `utils/configuration.py` if you want to customize the testing, then run
->```
-> python RGANet.py -test
->```
->Refer to arg `-d` to specify the path to save predictions. 
+## Test and validation
 
-## Validation
-Choose the validation mode in `utils/configuration.py`.
-With `ONLINE_VAL=False`, run `python RGANet.py -test -v -c checkpoint/example.pt`
-to save predictions and evaluate them. Replace the filename with your own.
-With `ONLINE_VAL=True`, use `python RGANet.py -v -c checkpoint` to compare
-all checkpoints in a directory.
+Testing and online validation detect plain or wrapped BatchNorm keys for
+each checkpoint. Both require a complete model with matching shapes.
+Training resume still requires compatible training settings.
+
+Use a trusted local checkpoint and a new, empty output directory for each
+evaluation. Replace the example paths below. With `ONLINE_VAL=False` in
+`utils/configuration.py`, save predictions and score their paired annotations.
+
+```sh
+mkdir test-results
+python RGANet.py -test -v -c checkpoint/example.pt -d test-results
+```
+
+For offline evaluation keep the annotations written by `-test` and the
+default `LAB_CLS=0`. For online evaluation set `ONLINE_VAL=True` and pass
+a directory containing only the checkpoints to compare. The directory
+may contain both layouts.
+
+```sh
+mkdir online-results
+python RGANet.py -v -c selected-checkpoints -d online-results
+```
 
 ## Scripts
 * In addition to the functions provided above, we also provide useful tools:

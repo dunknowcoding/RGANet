@@ -281,6 +281,13 @@ class KLD(nn.Module):
         return loss
 
 
+def load_evaluation_weights(model, weights, allow_wrapped=True):
+    """Match a fresh model to a plain or wrapped BatchNorm state dict."""
+    if allow_wrapped and weights.keys() != model.state_dict().keys():
+        add_fp16_bn_wrapper(model)
+    model.load_state_dict(weights, strict=True)
+
+
 '''  refer to https://github.com/NVIDIA/apex/issues/121 '''
 
 def add_fp16_bn_wrapper(model):

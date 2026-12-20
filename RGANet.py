@@ -22,7 +22,7 @@ from utils.dataLoader import SuctionGrasping
 from utils.validate import Metrics, Metrics_gpu, save_report
 from utils.ga_crf import read_image_from_disk, save_image_to_disk, trans_img_to_cls
 from utils.network import KLD, GANet_dense_ga_accurate_small_link, focalLoss, \
-						save_model, optimizer, add_fp16_bn_wrapper
+						save_model, optimizer, add_fp16_bn_wrapper, load_evaluation_weights
 
 
 # AMP import
@@ -61,6 +61,14 @@ def split_path(image_dir, mode):
 	return selected
 
 
+def evaluation_model(path, device):
+	# Start from unwrapped layers for each file in a mixed directory.
+	model = GANet_dense_ga_accurate_small_link(k=15)
+	checkpoint = torch.load(path, map_location="cpu")
+	load_evaluation_weights(model, checkpoint["model_state_dict"])
+	return model.eval().to(device)
+
+
 def test(args, device):
 	if CONFIG["DENORM"]: CONFIG["HAS_NORM"] = False
 	# checkpoint filepath check
@@ -95,18 +103,8 @@ def test(args, device):
 				  pin_memory=CONFIG["TEST_PIN"],
 				  drop_last=False)
 	print(f"{CONFIG['DATASET']} dataset loaded.\n")
-	# RGANet testing
-	if CONFIG["DATASET"] == "suction":
-		ganet = GANet_dense_ga_accurate_small_link(k = 15)
-	else:
-		raise NameError(f"Unspported dataset '{CONFIG['DATASET']}' in this version")
-
-	checkpoint = torch.load(ckptPath, map_location=device)
-	if CONFIG["HAS_AMP"]: add_fp16_bn_wrapper(ganet)
-	ganet.load_state_dict(checkpoint['model_state_dict'])
+	ganet = evaluation_model(ckptPath, device)
 	print(f"\nCheckpoint loaded for testing RGANet:\n{ckptPath.absolute()}")
-	ganet.eval()
-	ganet.to(device)
 	assert CONFIG["TEST_BATCH"] >= 1, "Test batchsize must be a positive integer"
 	CONFIG["TEST_BATCH"] = int(CONFIG["TEST_BATCH"])
 	totalBatch = np.ceil(len(testData) / CONFIG["TEST_BATCH"])
@@ -176,7 +174,7 @@ def test(args, device):
 
 
 def train(args, device, version):
-	assert 0 < CONFIG["SAVE_MODEL"] <= CONFIG["EPOCHS"], "Invalid interval of screenshot"
+	assert CONFIG["SAVE_MODEL"] > 0 and CONFIG["EPOCHS"] > 0, "Epochs and save interval must be positive"
 	# checkpoint filepath check
 	if str(args.checkpoint) != "checkpoint":
 		if not args.checkpoint.is_file():
@@ -285,9 +283,9 @@ def train(args, device, version):
 		ganet.load_state_dict(checkpoint['model_state_dict'])
 		optimizer_GA.load_state_dict(checkpoint['optimizer_state_dict'])
 		lastEpoch = checkpoint['epoch']
-		if lastEpoch == CONFIG["EPOCHS"]:
-			print("WARNING: Previous training has been finished, initialize transfer training ...... \n")
-			lastEpoch = 0
+		if lastEpoch >= CONFIG["EPOCHS"]:
+			print(f"Already reached training target at epoch {lastEpoch}. No updates made.")
+			return
 	else:
 		lastEpoch = 0
 
@@ -373,8 +371,8 @@ def train(args, device, version):
 				runLoss = 0.0
 
 		if CONFIG["LR_STEP"]: scheduler.step()
-		# save checkpoint
-		if epoch % CONFIG["SAVE_MODEL"] == 0:
+		# Keep saves at 1, 1 + interval, ... and always include the final epoch.
+		if epoch % CONFIG["SAVE_MODEL"] == 0 or epoch + 1 == CONFIG["EPOCHS"]:
 			if CONFIG["HAS_AMP"]:
 				if version < 1.6:
 					if CONFIG["LR_STEP"]:
@@ -419,11 +417,6 @@ def validate(args, device):
 				 pin_memory=CONFIG["TEST_PIN"],
 				 drop_last=False)
 	print(f"{CONFIG['DATASET']} dataset loaded.\n")
-	# load network
-	ganet = GANet_dense_ga_accurate_small_link(k = 15)
-	if CONFIG["HAS_AMP"]: add_fp16_bn_wrapper(ganet)
-	ganet.eval()
-	ganet.to(device)
 	# Online validate mode
 	if CONFIG["ONLINE_VAL"]:
 		print("\n=======================Online Validation ======================\n")
@@ -449,8 +442,7 @@ def validate(args, device):
 		evalSave = {"iou": [], "acc": [], "prec": [], "rec": [], "dice": []}
 		# load all checkpoints
 		for ckptIdx, ckptPath in enumerate(fileList):
-			checkpoint = torch.load(ckptPath, map_location=device)
-			ganet.load_state_dict(checkpoint['model_state_dict'])
+			ganet = evaluation_model(ckptPath, device)
 			print(f"{ckptIdx + 1:4d}/{totalNum} checkpoint loaded ", end="")
 			with torch.no_grad():
 				for idx, data in enumerate(valSet):
